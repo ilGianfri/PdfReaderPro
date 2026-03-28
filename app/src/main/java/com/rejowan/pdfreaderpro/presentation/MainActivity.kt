@@ -1,10 +1,11 @@
 package com.rejowan.pdfreaderpro.presentation
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -21,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -46,14 +48,16 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Checks if the app has storage permission.
-     * On API 30+, checks MANAGE_EXTERNAL_STORAGE.
-     * On API 29 and below, returns true (old permission model handled by system).
+     * On API 33+, MediaStore access doesn't require explicit permission.
+     * On API 23-32, checks READ_EXTERNAL_STORAGE.
      */
     private fun hasStoragePermission(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            true // Android 13+: access via MediaStore requires no extra permission
         } else {
-            true // On older APIs, scoped storage doesn't apply
+            ContextCompat.checkSelfPermission(
+                this, Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
         }
     }
 
