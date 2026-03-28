@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.isActive
 import timber.log.Timber
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * Manages APK downloads with progress tracking and installation.
@@ -115,18 +116,10 @@ class ApkDownloadManager(private val context: Context) {
 
                             when (status) {
                                 DownloadManager.STATUS_SUCCESSFUL -> {
-                                    // Get actual file path from DownloadManager
-                                    val localUriIndex = cursor.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
-                                    val localUri = cursor.getString(localUriIndex)
-                                    val actualFile = localUri?.let { uri ->
-                                        Uri.parse(uri).path?.let { File(it) }
-                                    } ?: targetFile
-
-                                    Timber.tag(TAG).d("=== DOWNLOAD COMPLETE ===")
-                                    Timber.tag(TAG).d("File: ${actualFile.absolutePath}")
-                                    Timber.tag(TAG).d("Exists: ${actualFile.exists()}")
-                                    Timber.tag(TAG).d("Size: ${actualFile.length()} bytes")
-                                    trySend(DownloadState.Completed(actualFile))
+                                    // Checksum verification is handled in the polling loop.
+                                    // The polling loop will detect STATUS_SUCCESSFUL on its next
+                                    // iteration and perform SHA256 verification before completing.
+                                    Timber.tag(TAG).d("Download complete broadcast received; verification pending.")
                                 }
                                 DownloadManager.STATUS_FAILED -> {
                                     val reasonIndex = cursor.getColumnIndex(DownloadManager.COLUMN_REASON)
@@ -134,6 +127,7 @@ class ApkDownloadManager(private val context: Context) {
                                     val errorMsg = getFailureReason(reason)
                                     Timber.tag(TAG).e("Download failed: $errorMsg")
                                     trySend(DownloadState.Failed(errorMsg))
+                                    close()
                                 }
                             }
                         }
@@ -183,7 +177,15 @@ class ApkDownloadManager(private val context: Context) {
                             Timber.tag(TAG).d("File: ${actualFile.absolutePath}")
                             Timber.tag(TAG).d("Exists: ${actualFile.exists()}")
                             Timber.tag(TAG).d("Size: ${actualFile.length()} bytes")
-                            trySend(DownloadState.Completed(actualFile))
+
+                            // Verify SHA256 checksum before prompting installation
+                            val sha256Url = "$url.sha256"
+                            if (verifyApkChecksum(actualFile, sha256Url)) {
+                                trySend(DownloadState.Completed(actualFile))
+                            } else {
+                                actualFile.delete()
+                                trySend(DownloadState.Failed("APK checksum verification failed – the downloaded file may be corrupt or tampered with"))
+                            }
                             close()
                             return@use
                         }
@@ -390,5 +392,54 @@ class ApkDownloadManager(private val context: Context) {
             DownloadManager.ERROR_UNKNOWN -> "Unknown error"
             else -> "Download failed (code: $reason)"
         }
+    }
+
+    /**
+     * Downloads the expected SHA256 hash from the given URL.
+     * The hash file is expected to contain only the hex digest (optionally followed by
+     * whitespace and a filename, as produced by standard sha256sum tools).
+     */
+    private fun downloadSha256Hash(hashUrl: String): String? {
+        return try {
+            java.net.URL(hashUrl).readText().trim().lowercase().substringBefore(" ")
+        } catch (e: Exception) {
+            Timber.tag(TAG).e(e, "Failed to download SHA256 hash from $hashUrl")
+            null
+        }
+    }
+
+    /**
+     * Computes the SHA256 digest of [file] and returns it as a lowercase hex string.
+     */
+    private fun computeFileSha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { stream ->
+            val buffer = ByteArray(8192)
+            var bytesRead = stream.read(buffer)
+            while (bytesRead != -1) {
+                digest.update(buffer, 0, bytesRead)
+                bytesRead = stream.read(buffer)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Downloads the .sha256 sidecar for [apkUrl], computes the local hash of [apkFile],
+     * and returns true only when both hashes match.
+     */
+    private fun verifyApkChecksum(apkFile: File, sha256Url: String): Boolean {
+        val expectedHash = downloadSha256Hash(sha256Url) ?: run {
+            Timber.tag(TAG).w("Could not download SHA256 hash from $sha256Url; treating as verification failure")
+            return false
+        }
+        val actualHash = computeFileSha256(apkFile)
+        val match = actualHash.equals(expectedHash, ignoreCase = true)
+        if (match) {
+            Timber.tag(TAG).d("SHA256 verification PASSED: $actualHash")
+        } else {
+            Timber.tag(TAG).e("SHA256 verification FAILED: expected=$expectedHash actual=$actualHash")
+        }
+        return match
     }
 }
