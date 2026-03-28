@@ -2,11 +2,12 @@ package com.rejowan.pdfreaderpro.presentation.screens.onboarding
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.core.content.ContextCompat
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -288,26 +289,12 @@ fun OnboardingScreen(
     val currentPage by remember { derivedStateOf { pagerState.currentPage } }
     val isLastPage = currentPage == onboardingPages.size - 1
 
-    var waitingForManagePermission by remember { mutableStateOf(false) }
-
     val legacyPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { _ ->
         onOnboardingComplete()
         navController.navigate(Home) {
             popUpTo(0) { inclusive = true }
-        }
-    }
-
-    LaunchedEffect(lifecycleOwner) {
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            if (waitingForManagePermission) {
-                waitingForManagePermission = false
-                onOnboardingComplete()
-                navController.navigate(Home) {
-                    popUpTo(0) { inclusive = true }
-                }
-            }
         }
     }
 
@@ -696,18 +683,19 @@ fun OnboardingScreen(
                     Button(
                         onClick = {
                             if (isLastPage) {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                    if (Environment.isExternalStorageManager()) {
-                                        onOnboardingComplete()
-                                        navController.navigate(Home) {
-                                            popUpTo(0) { inclusive = true }
-                                        }
-                                    } else {
-                                        waitingForManagePermission = true
-                                        val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                                            data = Uri.parse("package:${context.packageName}")
-                                        }
-                                        context.startActivity(intent)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    // Android 13+: MediaStore access needs no explicit permission
+                                    onOnboardingComplete()
+                                    navController.navigate(Home) {
+                                        popUpTo(0) { inclusive = true }
+                                    }
+                                } else if (ContextCompat.checkSelfPermission(
+                                        context, Manifest.permission.READ_EXTERNAL_STORAGE
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    onOnboardingComplete()
+                                    navController.navigate(Home) {
+                                        popUpTo(0) { inclusive = true }
                                     }
                                 } else {
                                     legacyPermissionLauncher.launch(
